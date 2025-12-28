@@ -1,0 +1,390 @@
+// This is your Prisma schema file for Trading Journal Application
+// Implements Domain-Driven Design with trade as an aggregate root
+// PostgreSQL Version
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== USER & AUTHENTICATION ====================
+
+model User {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  name              String?
+  passwordHash      String
+  experienceLevel   String?  // beginner, intermediate, advanced, professional
+  preferredMarkets  String?  // JSON array of market types
+  baseCurrency      String   @default("USD")
+  timezone          String   @default("UTC")
+  brokers           String?  // JSON array of broker names
+  riskPreference    String?  // conservative, moderate, aggressive
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  accounts          Account[]
+  strategies        Strategy[]
+  reviews           Review[]
+  notes             Note[]
+  sessions          Session[]
+  refreshTokens     RefreshToken[]
+  preferences       UserPreference[]
+}
+
+model Session {
+  id              String   @id @default(uuid())
+  userId          String
+  sessionToken    String   @unique
+  ipAddress       String?
+  userAgent       String?
+  deviceType      String?
+  browser         String?
+  os              String?
+  locationCountry  String?
+  locationCity    String?
+  lastActivityAt  DateTime @default(now())
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String
+  token       String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  revokedAt   DateTime?
+  ipAddress   String?
+  userAgent   String?
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  userId        String?
+  action        String
+  entityType    String?
+  entityId      String?
+  details       String?
+  ipAddress     String?
+  userAgent     String?
+  success       Boolean  @default(true)
+  errorMessage  String?
+  createdAt     DateTime @default(now())
+}
+
+model UserPreference {
+  id                       String   @id @default(uuid())
+  userId                    String   @unique
+  theme                     String   @default("light")
+  language                  String   @default("en")
+  currency                  String   @default("USD")
+  dateFormat                String   @default("MM/DD/YYYY")
+  timeFormat                String   @default("12h")
+  notificationsEnabled       Boolean  @default(true)
+  emailNotifications        Boolean  @default(true)
+  tradeAlertsEnabled       Boolean  @default(true)
+  dailyDigest              Boolean  @default(false)
+  weeklyReviewReminder      Boolean  @default(true)
+  timezone                  String   @default("UTC")
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==================== TRADING ACCOUNTS ====================
+
+model Account {
+  id                String   @id @default(uuid())
+  userId            String
+  name              String
+  broker            String?
+  accountType       String   // Cash, Margin, Futures
+  baseCurrency      String
+  startingCapital   Float
+  currentCapital    Float
+  marginRules       String?  // JSON object for margin configuration
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trades            Trade[]
+  capitalEvents     CapitalEvent[]
+}
+
+model CapitalEvent {
+  id                String   @id @default(uuid())
+  accountId         String
+  eventType         String   // Deposit, Withdrawal, Dividend, Adjustment
+  amount            Float
+  description       String?
+  eventDate         DateTime
+  createdAt         DateTime @default(now())
+
+  account           Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+}
+
+// ==================== INSTRUMENTS ====================
+
+model Instrument {
+  id                    String   @id @default(uuid())
+  symbol                String
+  exchange              String?
+  instrumentType        String   // Equity, Future, Option, Forex, Crypto
+  tickSize              Float
+  lotSize               Float    @default(1)
+  currency              String
+  contractMultiplier    Float?   // For derivatives
+  tradingHours          String?  // JSON object with trading hours
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  trades                Trade[]
+}
+
+// ==================== STRATEGIES ====================
+
+model Strategy {
+  id                    String   @id @default(uuid())
+  userId                String
+  name                  String
+  market                String
+  timeframe             String
+  entryRules            String   // Text or JSON
+  exitRules             String   // Text or JSON
+  riskModel             String?  // Text or JSON
+  validMarketConditions String?  // Text or JSON
+  ruleChecklist         String?  // JSON array of checklist items
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trades                Trade[]
+}
+
+// ==================== TRADES (Aggregate Root) ====================
+
+model Trade {
+  id                    String   @id @default(uuid())
+  accountId             String
+  strategyId            String?
+  instrumentId          String
+  userId                String? // Derived from account for easier queries
+
+  // Trade Identity & State
+  state                 String   // Planned, Open, PartiallyClosed, Closed, Cancelled, Invalidated
+  marketSession         String?  // PreMarket, Regular, AfterHours, Overnight
+  direction             String   // Long, Short
+
+  // Pre-Trade Planning
+  thesis                String?
+  marketContext         String?
+  bias                  String?
+  plannedRR             Float?
+  invalidationConditions String?
+  emotionalStatePlan    String?  // Structured or free text
+
+  // Risk Definition
+  plannedRisk           Float?   // Planned risk amount (R)
+  accountRiskPercent    Float?   // Percentage of account risked
+  initialStopLoss       Float?
+  positionSizeLogic     String?  // Description of position sizing logic
+
+  // Risk Metrics (Computed)
+  plannedRMultiple      Float?
+  realizedRMultiple     Float?
+  mae                   Float?   // Maximum Adverse Excursion
+  mfe                   Float?   // Maximum Favorable Excursion
+
+  // Trade Review
+  outcomeVsPlan         String?
+  ruleAdherenceScore    Int?     // 1-10 scale
+  executionQualityScore Int?     // 1-10 scale
+  emotionalDiscipline   Int?     // 1-10 scale
+  whatWentRight         String?
+  whatWentWrong         String?
+  improvementActions    String?
+
+  // Timestamps
+  plannedAt             DateTime?
+  openedAt              DateTime?
+  closedAt              DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  // Relations
+  account               Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  strategy              Strategy?      @relation(fields: [strategyId], references: [id], onDelete: SetNull)
+  instrument            Instrument     @relation(fields: [instrumentId], references: [id])
+  entries               TradeEntry[]
+  exits                 TradeExit[]
+  setups                TradeSetup[]
+  notes                 Note[]
+  attachments           Attachment[]
+}
+
+// ==================== TRADE ENTRY ====================
+
+model TradeEntry {
+  id                String   @id @default(uuid())
+  tradeId           String
+
+  plannedEntryPrice Float?
+  actualEntryPrice  Float
+  orderType         String   // Market, Limit, Stop, StopLimit
+  quantity          Float
+  slippage          Float?   // Computed: |actual - planned| or actual - best available
+  entryTimestamp    DateTime
+  entryNotes        String?
+
+  trade             Trade    @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+}
+
+// ==================== TRADE EXIT ====================
+
+model TradeExit {
+  id                String   @id @default(uuid())
+  tradeId           String
+
+  exitPrice         Float
+  quantity          Float
+  exitReason        String   // StopLoss, Target, TimeBased, ManualOverride, TrailingStop
+  timestamp         DateTime
+  notes             String?
+
+  trade             Trade    @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+}
+
+// ==================== SETUPS / PATTERN TAGS ====================
+
+model Setup {
+  id                String   @id @default(uuid())
+  name              String   @unique
+  description       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  trades            TradeSetup[]
+}
+
+model TradeSetup {
+  id        String   @id @default(uuid())
+  tradeId   String
+  setupId   String
+
+  trade     Trade    @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  setup     Setup    @relation(fields: [setupId], references: [id], onDelete: Cascade)
+
+  @@unique([tradeId, setupId])
+}
+
+// ==================== NOTES ====================
+
+model Note {
+  id            String   @id @default(uuid())
+  userId        String?
+  tradeId       String?
+  reviewId      String?
+  title         String?
+  content       String   // Rich text or markdown
+  noteType      String?  // General, PreTrade, InTrade, PostTrade, Analysis
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trade         Trade?   @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  review        Review?  @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  attachments   Attachment[]
+}
+
+// ==================== ATTACHMENTS ====================
+
+model Attachment {
+  id            String   @id @default(uuid())
+  tradeId       String?
+  noteId        String?
+  fileType      String   // chart_screenshot, image, document
+  fileName      String
+  filePath      String
+  fileSize      Int?
+  phase         String?  // Entry, Exit, Review, General
+  description   String?
+  createdAt     DateTime @default(now())
+
+  trade         Trade?   @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  note          Note?    @relation(fields: [noteId], references: [id], onDelete: Cascade)
+}
+
+// ==================== REVIEWS ====================
+
+model Review {
+  id            String   @id @default(uuid())
+  userId        String
+  reviewType    String   // Daily, Weekly, Monthly, Quarterly, PostTrade
+  tradeId       String?  // For post-trade reviews
+  periodStart   DateTime
+  periodEnd     DateTime
+
+  // Auto-generated content
+  keyStatistics String   // JSON object with stats
+  bestTrades    String   // JSON array of trade references
+  worstTrades   String   // JSON array of trade references
+  mistakeSummary String?
+  processPlan   String?
+
+  // Manual content
+  insights      String?
+  decisions     String?
+  emotionalState String?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes         Note[]
+}
+
+// ==================== METRICS SNAPSHOTS ====================
+// For pre-aggregated analytics and performance tracking
+
+model MetricsSnapshot {
+  id              String   @id @default(uuid())
+  accountId       String?
+  snapshotDate    DateTime @default(now())
+
+  // Performance Metrics
+  winRate         Float?
+  expectancy      Float?
+  profitFactor    Float?
+  averageWin      Float?
+  averageLoss     Float?
+  maxDrawdown     Float?
+  drawdownDuration Int?
+  totalTrades     Int?
+  winningTrades   Int?
+  losingTrades    Int?
+
+  // Risk Metrics
+  averageR        Float?
+  capitalUtilization Float?
+  volatilityAdjustedReturn Float?
+
+  // Behavioral Metrics
+  ruleViolationFrequency Float?
+  overtradingScore    Float?
+
+  // Segmentation filters (stored for reference)
+  filters         String?  // JSON object of applied filters
+
+  createdAt       DateTime @default(now())
+}

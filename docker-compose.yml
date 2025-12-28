@@ -1,0 +1,151 @@
+# =====================================================
+# Trading Journal - Docker Compose Configuration
+# =====================================================
+# This file sets up PostgreSQL, Redis, and the Trading Journal app
+# =====================================================
+
+version: '3.8'
+
+services:
+  # =====================================================
+  # PostgreSQL Database
+  # =====================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: trading_journal_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: aw2555
+      POSTGRES_DB: trading_journal
+      POSTGRES_INITDB_ARGS: "-E UTF8"
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/sql:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - trading_journal_network
+
+  # =====================================================
+  # pgAdmin - PostgreSQL Management UI
+  # =====================================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: trading_journal_pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@tradingjournal.com
+      PGADMIN_DEFAULT_PASSWORD: aw2555
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    networks:
+      - trading_journal_network
+
+  # =====================================================
+  # Redis - For caching and sessions (optional)
+  # =====================================================
+  redis:
+    image: redis:7-alpine
+    container_name: trading_journal_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - trading_journal_network
+
+  # =====================================================
+  # Trading Journal Backend API
+  # =====================================================
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: trading_journal_backend
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      # Database Connection
+      DATABASE_URL: postgresql://postgres:aw2555@postgres:5432/trading_journal
+
+      # JWT Configuration
+      JWT_SECRET: your-jwt-secret-change-me-in-production-generate-with-openssl-rand-base64-32
+      JWT_EXPIRES_IN: 86400
+
+      # Server Configuration
+      PORT: 4000
+      NODE_ENV: production
+      FRONTEND_URL: http://localhost:3000,https://psychomotor-widely-zoe.ngrok-free.dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./prisma:/app/prisma
+    networks:
+      - trading_journal_network
+
+  # =====================================================
+  # Trading Journal Frontend
+  # =====================================================
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: trading_journal_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # API Configuration
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+
+      # Node Environment
+      NODE_ENV: production
+
+      # Next.js Configuration
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    depends_on:
+      - backend
+    volumes:
+      - ./public:/app/public
+      - /app/node_modules
+      - /app/.next
+      - ./uploads:/app/uploads
+    networks:
+      - trading_journal_network
+
+# =====================================================
+  # Volumes for persistent data
+# =====================================================
+volumes:
+  postgres_data:
+    driver: local
+  pgadmin_data:
+    driver: local
+  redis_data:
+    driver: local
+
+# =====================================================
+  # Networks
+# =====================================================
+networks:
+  trading_journal_network:
+    driver: bridge
